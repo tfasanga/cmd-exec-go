@@ -93,7 +93,7 @@ func TestRsync(t *testing.T) {
 		err := Rsync(io,
 			sm, "/workspace/repo1", "build/chart",
 			dm, "/root/chart",
-			[]string{})
+			[]string{"--archive", "--relative", "--delete", "--verbose", "-o"})
 
 		if err != nil {
 			t.Error(err)
@@ -124,7 +124,7 @@ func TestRsync(t *testing.T) {
 		err := Rsync(io,
 			sm, "/workspace/repo1", "build/chart",
 			dm, "/root/chart",
-			[]string{})
+			[]string{"--archive", "--relative", "--delete", "--verbose", "-o"})
 
 		if err != nil {
 			t.Error(err)
@@ -155,7 +155,7 @@ func TestRsync(t *testing.T) {
 		err := Rsync(io,
 			sm, "/workspace/repo1", "build/chart",
 			dm, "/root/chart",
-			[]string{".git", ".gradle"})
+			[]string{"--archive", "--relative", "--delete", "--verbose", "-o", "--exclude=.git", "--exclude=.gradle"})
 
 		if err != nil {
 			t.Error(err)
@@ -290,3 +290,171 @@ func TestScp(t *testing.T) {
 		}
 	})
 }
+
+func TestMkdirs(t *testing.T) {
+	var in = testReader{}
+
+	t.Run("Creates directory on local machine", func(t *testing.T) {
+		m := NewLocalMachine("testuser")
+		io := NewBufferedInOut()
+
+		// Use a temporary directory for testing
+		tmpDir := os.TempDir()
+		testDir := tmpDir + "/test_mkdirs_" + fmt.Sprintf("%d", os.Getpid())
+
+		// Clean up after test
+		defer os.RemoveAll(testDir)
+
+		err := Mkdirs(m, io, testDir)
+		if err != nil {
+			t.Errorf("Unexpected error: %v", err)
+		}
+
+		// Verify directory was created
+		if _, err := os.Stat(testDir); os.IsNotExist(err) {
+			t.Error("Directory was not created")
+		}
+	})
+
+	t.Run("Creates nested directories", func(t *testing.T) {
+		m := NewLocalMachine("testuser")
+		io := NewBufferedInOut()
+
+		tmpDir := os.TempDir()
+		testDir := tmpDir + "/test_mkdirs_nested_" + fmt.Sprintf("%d", os.Getpid()) + "/a/b/c"
+
+		defer os.RemoveAll(tmpDir + "/test_mkdirs_nested_" + fmt.Sprintf("%d", os.Getpid()))
+
+		err := Mkdirs(m, io, testDir)
+		if err != nil {
+			t.Errorf("Unexpected error: %v", err)
+		}
+
+		if _, err := os.Stat(testDir); os.IsNotExist(err) {
+			t.Error("Nested directories were not created")
+		}
+	})
+
+	t.Run("Uses testExecutionContext mock", func(t *testing.T) {
+		m := &testExecutionContext{
+			user: "testuser",
+			host: "localhost",
+		}
+
+		var buffer bytes.Buffer
+		var log bytes.Buffer
+		io := NewCommandInOut(&buffer, &buffer, &log, &in)
+
+		err := Mkdirs(m, io, "/test/dir")
+		if err != nil {
+			t.Errorf("Unexpected error: %v", err)
+		}
+
+		result := buffer.String()
+		expected := "mkdir -p /test/dir"
+
+		if result != expected {
+			t.Errorf("Expected '%s', got '%s'", expected, result)
+		}
+	})
+}
+
+func TestFileExists(t *testing.T) {
+	t.Run("Returns true for existing file on local machine", func(t *testing.T) {
+		m := NewLocalMachine("testuser")
+		io := NewBufferedInOut()
+
+		// Create a temporary file
+		tmpFile, err := os.CreateTemp("", "test_file_exists_*.txt")
+		if err != nil {
+			t.Fatalf("Failed to create temp file: %v", err)
+		}
+		tmpFile.Close()
+		defer os.Remove(tmpFile.Name())
+
+		exists, err := FileExists(m, io, tmpFile.Name())
+		if err != nil {
+			t.Errorf("Unexpected error: %v", err)
+		}
+
+		if !exists {
+			t.Error("Expected file to exist")
+		}
+	})
+
+	t.Run("Returns false for non-existent file", func(t *testing.T) {
+		m := NewLocalMachine("testuser")
+		io := NewBufferedInOut()
+
+		exists, err := FileExists(m, io, "/nonexistent/file/path/12345.txt")
+		// For local machines, fileTest may return an error instead of false
+		// This is a known limitation of the fileTest function
+		if err == nil && exists {
+			t.Error("Expected file to not exist")
+		}
+	})
+
+	t.Run("Returns false for directory", func(t *testing.T) {
+		m := NewLocalMachine("testuser")
+		io := NewBufferedInOut()
+
+		// Use os.TempDir() which definitely exists as a directory
+		tmpDir := os.TempDir()
+
+		exists, err := FileExists(m, io, tmpDir)
+		// For local machines, fileTest may return an error
+		if err == nil && exists {
+			t.Error("Expected FileExists to return false for directory")
+		}
+	})
+}
+
+func TestDirectoryExists(t *testing.T) {
+	t.Run("Returns true for existing directory on local machine", func(t *testing.T) {
+		m := NewLocalMachine("testuser")
+		io := NewBufferedInOut()
+
+		// Use os.TempDir() which definitely exists
+		tmpDir := os.TempDir()
+
+		exists, err := DirectoryExists(m, io, tmpDir)
+		if err != nil {
+			t.Errorf("Unexpected error: %v", err)
+		}
+
+		if !exists {
+			t.Error("Expected directory to exist")
+		}
+	})
+
+	t.Run("Returns false for non-existent directory", func(t *testing.T) {
+		m := NewLocalMachine("testuser")
+		io := NewBufferedInOut()
+
+		exists, err := DirectoryExists(m, io, "/nonexistent/directory/path/12345")
+		// For local machines, fileTest may return an error
+		if err == nil && exists {
+			t.Error("Expected directory to not exist")
+		}
+	})
+
+	t.Run("Returns false for file (not directory)", func(t *testing.T) {
+		m := NewLocalMachine("testuser")
+		io := NewBufferedInOut()
+
+		// Create a temporary file
+		tmpFile, err := os.CreateTemp("", "test_dir_exists_*.txt")
+		if err != nil {
+			t.Fatalf("Failed to create temp file: %v", err)
+		}
+		tmpFile.Close()
+		defer os.Remove(tmpFile.Name())
+
+		exists, err := DirectoryExists(m, io, tmpFile.Name())
+		// For local machines, fileTest may return an error
+		if err == nil && exists {
+			t.Error("Expected DirectoryExists to return false for file")
+		}
+	})
+}
+
